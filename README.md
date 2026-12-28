@@ -11,7 +11,7 @@
 pi install npm:@machine-made/pi-rethread
 ```
 
-Tested with Pi 1.4.0.
+Tested with Pi 1.8.0.
 
 ## Commands
 
