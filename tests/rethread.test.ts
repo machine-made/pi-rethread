@@ -8,6 +8,7 @@ import {
 	DEFAULT_AUTO_PERCENT,
 	entryLedger,
 	fill,
+	goalLine,
 	headingsList,
 	isUnpack,
 	LETTER_SHAPE,
@@ -113,4 +114,11 @@ test("splitSummary and looksLikeLedger", () => {
 	assert.deepEqual(splitSummary("just text"), { letter: "", ledger: "just text" });
 	assert.equal(looksLikeLedger("### Goal\nonly one"), false);
 	assert.equal(existsSync("/nonexistent"), false);
+});
+
+test("goalLine: four results", () => {
+	assert.equal(goalLine("ship it", false), 'The user\'s goal for this session: ship it');
+	assert.equal(goalLine("ship it", true), 'The user\'s goal for the next session: ship it');
+	assert.equal(goalLine("", true), "The user gave no goal: the next session continues the work.");
+	assert.equal(goalLine("", false), 'Continue with the first item under "Next steps".');
 });
