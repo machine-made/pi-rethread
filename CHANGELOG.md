@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Flags: `--now` is now `--summary`, `--ledger-file` is now `--rethread-ledger`, and the internal `--switch` is now `--move`.
 - Prompt files: `write.md` is now `pack.md`, `kickoff.md` is now `unpack.md`, and `land.md` is gone.
 - The five-part letter shape is defined once in `rethread.ts` and filled into `pack.md` and `summary.md` as `{{letter_shape}}`.
-- The project tracks the latest stable Bun and runs native format, lint, and type checks.
+- The check tracked the latest stable Bun. It ran the native format, lint, and type checks.
 
 ### Removed
 - `--review` (edit the ledger entry before moving), with its variable, argument field, editor block, usage text and README lines.
