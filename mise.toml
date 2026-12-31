@@ -7,10 +7,12 @@ shellcheck = "0.12.0"
 zizmor = "1.33.1"
 
 [tasks.check]
-description = "Install locked dependencies, type-check, run tests, and lint workflows"
+description = "Install locked dependencies, run native Bun checks, tests, and lint workflows"
 run = [
   "bun install --frozen-lockfile",
-  "bun run check",
+  "bun fmt --no-script --check index.ts rethread.ts tests",
+  "bun lint --no-script --type-aware --max-warnings=0",
+  "bun check --no-script",
   "bun run test",
   "actionlint",
   "zizmor --offline --min-severity high .github/workflows",
