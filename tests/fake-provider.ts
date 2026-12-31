@@ -80,8 +80,8 @@ export default function (pi: ExtensionAPI) {
   pi.registerProvider("fake", {
     baseUrl: "http://fake.invalid",
     apiKey: "fake",
-    api: "fake-api" as never,
-    streamSimple: core.streamSimple as never,
+    api: "fake-api",
+    streamSimple: core.streamSimple,
     models: [
       {
         id: "fake-1",

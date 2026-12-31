@@ -32,7 +32,7 @@ import {
 const LEDGER =
   "### Goal\ng\n### Done\nd\n### Decisions\nnone\n### Files\nf\n### Commands\nc\n### Open problems\nnone\n### Next steps\n1. x";
 
-test("parseArgs separates goal and flags", () => {
+void test("parseArgs separates goal and flags", () => {
   assert.deepEqual(parseArgs("  finish the port --cancel "), {
     goal: "finish the port",
     summary: false,
@@ -44,7 +44,7 @@ test("parseArgs separates goal and flags", () => {
   assert.equal(parseArgs("").goal, "");
 });
 
-test("parseThreshold: default, explicit, off", () => {
+void test("parseThreshold: default, explicit, off", () => {
   assert.equal(parseThreshold(undefined), DEFAULT_AUTO_PERCENT);
   assert.equal(parseThreshold(""), DEFAULT_AUTO_PERCENT);
   assert.equal(parseThreshold("55"), 55);
@@ -53,7 +53,7 @@ test("parseThreshold: default, explicit, off", () => {
   assert.equal(parseThreshold("-5"), 0);
 });
 
-test("resolveLedgerPath: relative to cwd, absolute kept", () => {
+void test("resolveLedgerPath: relative to cwd, absolute kept", () => {
   assert.equal(resolveLedgerPath("/w", undefined), "/w/.pi/ledger.md");
   assert.equal(resolveLedgerPath("/w", "notes/l.md"), "/w/notes/l.md");
   assert.equal(resolveLedgerPath("/w", "/abs/l.md"), "/abs/l.md");
@@ -61,7 +61,7 @@ test("resolveLedgerPath: relative to cwd, absolute kept", () => {
   assert.equal(shownPath("/abs/l.md", "/w"), "/abs/l.md");
 });
 
-test("appendEntry: atomic, numbered, letter after ledger, readable back", () => {
+void test("appendEntry: atomic, numbered, letter after ledger, readable back", () => {
   const dir = mkdtempSync(join(tmpdir(), "rethread-unit-"));
   const file = join(dir, ".pi", "ledger.md");
   const h = {
@@ -94,11 +94,11 @@ test("appendEntry: atomic, numbered, letter after ledger, readable back", () => 
   assert.ok(!body.includes("From session"));
 });
 
-test("readEntries on a missing file", () => {
+void test("readEntries on a missing file", () => {
   assert.deepEqual(readEntries("/nonexistent/ledger.md"), []);
 });
 
-test("templates: packaged ones load and fill; project override wins", () => {
+void test("templates: packaged ones load and fill; project override wins", () => {
   const dir = mkdtempSync(join(tmpdir(), "rethread-tpl-"));
   for (const name of ["pack", "unpack", "summary"] as const)
     assert.ok(loadTemplate(name, dir).length > 50, name);
@@ -134,7 +134,7 @@ test("templates: packaged ones load and fill; project override wins", () => {
   assert.equal(fill("a {{x}} {{unknown}}", { x: "1" }), "a 1 {{unknown}}");
 });
 
-test("the letter shape has one source: pack and summary use LETTER_SHAPE", () => {
+void test("the letter shape has one source: pack and summary use LETTER_SHAPE", () => {
   const dir = mkdtempSync(join(tmpdir(), "rethread-shape-"));
   const shape = "SHAPE LINE";
   const pack = fill(loadTemplate("pack", dir), { letter_shape: shape });
@@ -152,7 +152,7 @@ test("the letter shape has one source: pack and summary use LETTER_SHAPE", () =>
   );
 });
 
-test("splitSummary and looksLikeLedger", () => {
+void test("splitSummary and looksLikeLedger", () => {
   const s = splitSummary(`## Letter\nYou: hi\n\n## Ledger\n${LEDGER}`);
   assert.equal(s.letter, "You: hi");
   assert.ok(looksLikeLedger(s.ledger));
@@ -164,7 +164,7 @@ test("splitSummary and looksLikeLedger", () => {
   assert.equal(existsSync("/nonexistent"), false);
 });
 
-test("goalLine: four results", () => {
+void test("goalLine: four results", () => {
   assert.equal(
     goalLine("ship it", false),
     "The user's goal for this session: ship it",

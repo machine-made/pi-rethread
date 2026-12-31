@@ -20,7 +20,16 @@ const EXT = join(ROOT, "index.ts");
 const FAKE = join(ROOT, "tests", "fake-provider.ts");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Json = Record<string, any>;
+type Json = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === "object" && value !== null;
+}
+
+function sessionPath(value: unknown): string {
+  if (typeof value !== "string") throw new Error("missing sessionFile");
+  return value;
+}
 
 class Pi {
   p: ChildProcessWithoutNullStreams;
@@ -67,13 +76,16 @@ class Pi {
       },
     );
     createInterface({ input: this.p.stdout }).on("line", (line) => {
-      let m: Json;
+      let parsed: unknown;
       try {
-        m = JSON.parse(line);
+        parsed = JSON.parse(line);
       } catch {
         return;
       }
-      if (m.type === "response" && m.id) this.responses.set(m.id, m);
+      if (!isRecord(parsed)) return;
+      const m = parsed;
+      if (m.type === "response" && typeof m.id === "string")
+        this.responses.set(m.id, m);
       this.events.push(m);
     });
     this.p.stderr.on("data", () => {});
@@ -86,7 +98,9 @@ class Pi {
       if (Date.now() - t > timeout) throw new Error(`timeout: ${type}`);
       await sleep(25);
     }
-    return this.responses.get(id)!;
+    const reply = this.responses.get(id);
+    if (!reply) throw new Error(`timeout: ${type}`);
+    return reply;
   }
   /** Wait until Pi has been idle for `settle` ms (covers deferred follow-ups and session switches). */
   async idle(settle = 1500, timeout = 60000): Promise<Json> {
@@ -94,6 +108,7 @@ class Pi {
     let quietSince = 0;
     while (Date.now() - t < timeout) {
       const st = (await this.call("get_state")).data;
+      if (!isRecord(st)) throw new Error("missing state");
       if (!st.isStreaming && !st.isCompacting) {
         quietSince ||= Date.now();
         if (Date.now() - quietSince > settle) return st;
@@ -107,13 +122,17 @@ class Pi {
     return this.idle(settle);
   }
   async lastText(): Promise<string> {
-    return (await this.call("get_last_assistant_text")).data?.text ?? "";
+    const data = (await this.call("get_last_assistant_text")).data;
+    if (!isRecord(data) || typeof data.text !== "string") return "";
+    return data.text;
   }
   async userMessages(): Promise<string[]> {
-    const msgs: Json[] = (await this.call("get_messages")).data.messages;
-    return msgs
-      .filter((m) => m.role === "user")
-      .map((m) => JSON.stringify(m.content));
+    const data = (await this.call("get_messages")).data;
+    if (!isRecord(data) || !Array.isArray(data.messages))
+      throw new Error("missing messages");
+    return data.messages
+      .filter((m) => isRecord(m) && m.role === "user")
+      .map((m) => JSON.stringify(isRecord(m) ? m.content : undefined));
   }
   notes(): string[] {
     return this.events
@@ -131,7 +150,7 @@ const entries = (ledger: string) =>
     ? readFileSync(ledger, "utf8").split("<!-- ledger-entry -->").length - 1
     : 0;
 
-test("/rethread: pack, letter + ledger by the agent, new session, readback", async () => {
+void test("/rethread: pack, letter + ledger by the agent, new session, readback", async () => {
   const cwd = tmp("a");
   const pi = new Pi(cwd, {}, ["--rethread-auto-percent", "0"]);
   try {
@@ -146,7 +165,7 @@ test("/rethread: pack, letter + ledger by the agent, new session, readback", asy
     assert.match(text, /AGENT-1 no-previous/);
     assert.match(text, /### Letter to the next session\nYou: LETTER-1/);
 
-    const old = readFileSync(s0.sessionFile, "utf8");
+    const old = readFileSync(sessionPath(s0.sessionFile), "utf8");
     assert.ok(old.includes("[rethread: pack]"), "pack message sent");
     // In the new flow, the agent calls the tool directly without a separate "LANDED" text response
 
@@ -158,7 +177,7 @@ test("/rethread: pack, letter + ledger by the agent, new session, readback", asy
     assert.match(users[0], /rethread-ledger status=\\"partial\\"/);
     assert.match(await pi.lastText(), /^READBACK/);
     assert.ok(
-      readFileSync(s1.sessionFile, "utf8").includes(
+      readFileSync(sessionPath(s1.sessionFile), "utf8").includes(
         String(String(s0.sessionFile).split("/").pop()),
       ),
       "parent recorded",
@@ -185,7 +204,7 @@ test("/rethread: pack, letter + ledger by the agent, new session, readback", asy
   }
 });
 
-test("/rethread while the agent is busy: wait, then pack; a second /rethread is refused", async () => {
+void test("/rethread while the agent is busy: wait, then pack; a second /rethread is refused", async () => {
   const cwd = tmp("w");
   const pi = new Pi(cwd, { FAKE_TPS: "20", FAKE_PAD: "400" }, [
     "--rethread-auto-percent",
@@ -193,7 +212,9 @@ test("/rethread while the agent is busy: wait, then pack; a second /rethread is 
   ]);
   try {
     await pi.call("prompt", { message: "Start" });
-    const s0 = (await pi.call("get_state")).data;
+    const raw = (await pi.call("get_state")).data;
+    if (!isRecord(raw)) throw new Error("missing state");
+    const s0 = raw;
     await sleep(300); // the run is still streaming
     await pi.call("prompt", { message: "/rethread" });
     assert.ok(
@@ -201,7 +222,9 @@ test("/rethread while the agent is busy: wait, then pack; a second /rethread is 
       "the user is told to wait",
     );
     assert.ok(
-      !readFileSync(s0.sessionFile, "utf8").includes("[rethread: pack]"),
+      !readFileSync(sessionPath(s0.sessionFile), "utf8").includes(
+        "[rethread: pack]",
+      ),
       "no pack while the run is busy",
     );
     await pi.call("prompt", { message: "/rethread" });
@@ -212,7 +235,9 @@ test("/rethread while the agent is busy: wait, then pack; a second /rethread is 
     const s1 = await pi.idle(3000);
     const notes = pi.notes();
     assert.ok(
-      readFileSync(s0.sessionFile, "utf8").includes("[rethread: pack]"),
+      readFileSync(sessionPath(s0.sessionFile), "utf8").includes(
+        "[rethread: pack]",
+      ),
       "the pack message was sent",
     );
     assert.ok(
@@ -231,7 +256,7 @@ test("/rethread while the agent is busy: wait, then pack; a second /rethread is 
   }
 });
 
-test("/rethread while idle: the pack message is sent at once", async () => {
+void test("/rethread while idle: the pack message is sent at once", async () => {
   const cwd = tmp("i");
   const pi = new Pi(cwd, {}, ["--rethread-auto-percent", "0"]);
   try {
@@ -246,7 +271,9 @@ test("/rethread while idle: the pack message is sent at once", async () => {
       "no wait when idle",
     );
     assert.ok(
-      readFileSync(s0.sessionFile, "utf8").includes("[rethread: pack]"),
+      readFileSync(sessionPath(s0.sessionFile), "utf8").includes(
+        "[rethread: pack]",
+      ),
     );
     assert.notEqual(s1.sessionFile, s0.sessionFile);
     assert.match(
@@ -258,13 +285,13 @@ test("/rethread while idle: the pack message is sent at once", async () => {
   }
 });
 
-test("the pack message carries the tidy-up and the letter shape", async () => {
+void test("the pack message carries the tidy-up and the letter shape", async () => {
   const cwd = tmp("p");
   const pi = new Pi(cwd, {}, ["--rethread-auto-percent", "0"]);
   try {
     const s0 = await pi.prompt("Start");
     await pi.prompt("/rethread", 2500);
-    const old = readFileSync(s0.sessionFile, "utf8");
+    const old = readFileSync(sessionPath(s0.sessionFile), "utf8");
     assert.match(old, /Tidy up now/);
     assert.match(old, /Do not start anything new/);
     assert.match(old, /TODO\(rethread\)/);
@@ -283,7 +310,7 @@ test("the pack message carries the tidy-up and the letter shape", async () => {
   }
 });
 
-test("agent ignores the pack request: summary fallback still moves", async () => {
+void test("agent ignores the pack request: summary fallback still moves", async () => {
   const cwd = tmp("b");
   const pi = new Pi(cwd, { FAKE_SKIP_TOOL: "1" }, [
     "--rethread-auto-percent",
@@ -320,14 +347,14 @@ test("agent ignores the pack request: summary fallback still moves", async () =>
   }
 });
 
-test("/rethread --summary skips the agent", async () => {
+void test("/rethread --summary skips the agent", async () => {
   const cwd = tmp("c");
   const pi = new Pi(cwd, {}, ["--rethread-auto-percent", "0"]);
   try {
     const s0 = await pi.prompt("Start");
     const s1 = await pi.prompt("/rethread --summary", 2500);
     assert.notEqual(s1.sessionFile, s0.sessionFile);
-    const old = readFileSync(s0.sessionFile, "utf8");
+    const old = readFileSync(sessionPath(s0.sessionFile), "utf8");
     assert.ok(!old.includes("[rethread: pack]"), "no pack turn");
     assert.match(
       readFileSync(join(cwd, ".pi", "ledger.md"), "utf8"),
@@ -338,7 +365,7 @@ test("/rethread --summary skips the agent", async () => {
   }
 });
 
-test("automatic rethread at the context threshold, once", async () => {
+void test("automatic rethread at the context threshold, once", async () => {
   const cwd = tmp("d");
   const pi = new Pi(cwd, { FAKE_CTX: "100000", FAKE_PAD: "160000" }, [
     "--rethread-auto-percent",
@@ -357,7 +384,7 @@ test("automatic rethread at the context threshold, once", async () => {
   }
 });
 
-test("Pi's auto-compaction is replaced by a rethread", async () => {
+void test("Pi's auto-compaction is replaced by a rethread", async () => {
   const cwd = tmp("e");
   const pi = new Pi(cwd, { FAKE_CTX: "60000", FAKE_PAD: "200000" }, [
     "--rethread-auto-percent",
@@ -365,8 +392,10 @@ test("Pi's auto-compaction is replaced by a rethread", async () => {
   ]);
   try {
     const s0 = await pi.prompt("Start", 4000);
-    const first = (pi.events.find((e) => e.command === "get_state") as Json)
-      .data.sessionFile;
+    const found = pi.events.find((e) => e.command === "get_state");
+    const first = sessionPath(
+      isRecord(found?.data) ? found.data.sessionFile : undefined,
+    );
     assert.equal(entries(join(cwd, ".pi", "ledger.md")), 1);
     assert.ok(
       !readFileSync(first, "utf8").includes('"type":"compaction"'),
@@ -379,15 +408,17 @@ test("Pi's auto-compaction is replaced by a rethread", async () => {
   }
 });
 
-test("a reply past the whole window (silent overflow): rethread, no compaction mid-handoff", async () => {
+void test("a reply past the whole window (silent overflow): rethread, no compaction mid-handoff", async () => {
   // A 70k-token reply in a 60k window: Pi first tries "threshold", then "overflow" with nothing to
   // retry after the pack reply. Neither may compact the old session while the agent writes its letter.
   const cwd = tmp("o");
   const pi = new Pi(cwd, { FAKE_CTX: "60000", FAKE_PAD: "280000" });
   try {
     const s0 = await pi.prompt("Start", 4000);
-    const first = (pi.events.find((e) => e.command === "get_state") as Json)
-      .data.sessionFile;
+    const found = pi.events.find((e) => e.command === "get_state");
+    const first = sessionPath(
+      isRecord(found?.data) ? found.data.sessionFile : undefined,
+    );
     assert.notEqual(s0.sessionFile, first, "moved to a new session");
     assert.ok(
       !readFileSync(first, "utf8").includes('"type":"compaction"'),
@@ -403,7 +434,7 @@ test("a reply past the whole window (silent overflow): rethread, no compaction m
   }
 });
 
-test("the provider rejects the pack as too long: Pi's recovery compacts, retries, the move still happens", async () => {
+void test("the provider rejects the pack as too long: Pi's recovery compacts, retries, the move still happens", async () => {
   const cwd = tmp("r");
   const pi = new Pi(cwd, { FAKE_REJECT_WRITE: "1", FAKE_PAD: "160000" }, [
     "--rethread-auto-percent",
@@ -412,7 +443,7 @@ test("the provider rejects the pack as too long: Pi's recovery compacts, retries
   try {
     const s0 = await pi.prompt("Start");
     const s1 = await pi.prompt("/rethread", 3000);
-    const old = readFileSync(s0.sessionFile, "utf8");
+    const old = readFileSync(sessionPath(s0.sessionFile), "utf8");
     assert.match(old, /prompt is too long/, "the rejection happened");
     assert.ok(
       old.includes('"type":"compaction"'),
@@ -429,7 +460,7 @@ test("the provider rejects the pack as too long: Pi's recovery compacts, retries
   }
 });
 
-test("hostile: a fresh session already over the limit does not loop", async () => {
+void test("hostile: a fresh session already over the limit does not loop", async () => {
   const cwd = tmp("f");
   const pi = new Pi(cwd, { FAKE_CTX: "3000" }, [
     "--rethread-auto-percent",
@@ -444,7 +475,7 @@ test("hostile: a fresh session already over the limit does not loop", async () =
   }
 });
 
-test("below the threshold nothing happens; --cancel stops a rethread", async () => {
+void test("below the threshold nothing happens; --cancel stops a rethread", async () => {
   const cwd = tmp("g");
   const pi = new Pi(cwd, { FAKE_TPS: "15" }); // a realistic typing speed: cancel lands mid-stream
   try {
@@ -462,7 +493,7 @@ test("below the threshold nothing happens; --cancel stops a rethread", async () 
   }
 });
 
-test("project templates in .pi/rethread override the packaged ones", async () => {
+void test("project templates in .pi/rethread override the packaged ones", async () => {
   const cwd = tmp("h");
   const { writeFileSync } = await import("node:fs");
   mkdirSync(join(cwd, ".pi", "rethread"), { recursive: true });
@@ -475,7 +506,7 @@ test("project templates in .pi/rethread override the packaged ones", async () =>
     const s0 = await pi.prompt("Start");
     const s1 = await pi.prompt("/rethread", 2500);
     assert.ok(
-      readFileSync(s0.sessionFile, "utf8").includes(
+      readFileSync(sessionPath(s0.sessionFile), "utf8").includes(
         "CUSTOM PACK rethread_pack",
       ),
       "the project pack.md was used",

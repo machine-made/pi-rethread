@@ -145,9 +145,9 @@ export default function rethread(pi: ExtensionAPI) {
       }),
     }),
     defaultActive: false,
-    async execute(_id, params) {
+    execute(_id, params) {
       if (phase !== "pack") {
-        return {
+        return Promise.resolve({
           content: [
             {
               type: "text",
@@ -155,14 +155,14 @@ export default function rethread(pi: ExtensionAPI) {
             },
           ],
           details: { saved: false },
-        };
+        });
       }
       const problems: string[] = [];
       if (!params.letter.trim()) problems.push("letter is empty");
       if (!looksLikeLedger(params.entry))
         problems.push("entry is missing the required ### headings");
       if (problems.length) {
-        return {
+        return Promise.resolve({
           content: [
             {
               type: "text",
@@ -170,14 +170,14 @@ export default function rethread(pi: ExtensionAPI) {
             },
           ],
           details: { saved: false },
-        };
+        });
       }
       saved = {
         status: params.status as Status,
         letter: params.letter,
         ledger: params.entry,
       };
-      return {
+      return Promise.resolve({
         content: [
           {
             type: "text",
@@ -185,7 +185,7 @@ export default function rethread(pi: ExtensionAPI) {
           },
         ],
         details: { saved: true },
-      };
+      });
     },
   });
 
@@ -281,7 +281,7 @@ export default function rethread(pi: ExtensionAPI) {
     // Only plain data crosses the switch; ctx is stale afterwards.
     const result = await ctx.newSession({
       parentSession: oldSession,
-      withSession: async (next) => {
+      withSession: (next) => {
         next.ui.notify(
           `Ledger entry ${n} written; new session started`,
           "info",
@@ -290,6 +290,7 @@ export default function rethread(pi: ExtensionAPI) {
         next
           .sendUserMessage(unpack)
           .catch((err) => console.error("rethread: unpack failed:", err));
+        return Promise.resolve();
       },
     });
     if (result.cancelled)
@@ -342,7 +343,7 @@ export default function rethread(pi: ExtensionAPI) {
         return;
       }
       if (ctx.isIdle()) {
-        await startPack(ctx);
+        startPack(ctx);
         return;
       }
       phase = "wait";
@@ -353,7 +354,7 @@ export default function rethread(pi: ExtensionAPI) {
     },
   });
 
-  async function startPack(ctx: ExtensionContext): Promise<void> {
+  function startPack(ctx: ExtensionContext): void {
     phase = "pack";
     setTool(true);
     ctx.ui.notify("rethread: pack", "info");
@@ -370,13 +371,14 @@ export default function rethread(pi: ExtensionAPI) {
 
   pi.registerCommand("ledger", {
     description: "Show the ledger file and its number of entries",
-    handler: async (_args, ctx) => {
+    handler: (_args, ctx) => {
       const file = ledgerFile(ctx.cwd);
       const n = readEntries(file).length;
       ctx.ui.notify(
         n ? `Ledger: ${file} (${n} entries)` : `No ledger yet (${file})`,
         "info",
       );
+      return Promise.resolve();
     },
   });
 
@@ -384,7 +386,7 @@ export default function rethread(pi: ExtensionAPI) {
   // silently went past the window (reason "overflow", nothing to retry). Left alone: manual
   // /compact, and recovery of a request the provider rejected as too long (willRetry), which
   // must compact to retry the failed turn.
-  pi.on("session_before_compact", async (event) => {
+  pi.on("session_before_compact", (event) => {
     if (event.reason === "manual" || event.willRetry) return;
     if (phase !== "idle") return { cancel: true }; // we are leaving this session anyway
     if (threshold() <= 0 || auto === "off" || auto === "fired") return;
@@ -392,15 +394,15 @@ export default function rethread(pi: ExtensionAPI) {
     return { cancel: true };
   });
 
-  pi.on("before_agent_start", async (event) => {
+  pi.on("before_agent_start", (event) => {
     if (event.messageType === "user" && isUnpack(event.prompt))
       unpackRun = true;
   });
 
-  pi.on("agent_settled", async (_event, ctx) => {
+  pi.on("agent_settled", (_event, ctx) => {
     // Advance a rethread in progress. Prompts sent here are deferred by Pi until settling ends.
     if (phase === "wait") {
-      await startPack(ctx);
+      startPack(ctx);
       return;
     }
     if (phase === "pack") {
